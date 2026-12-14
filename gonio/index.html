@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>폰 각도계</title>
+<meta name="theme-color" content="#0b5d63">
+<style>
+:root{--bg:#0d1416;--ink:#f2f5f5;--mut:#9fb0b2;--ac:#3fd0c9;--warn:#ffb020;--bad:#ff5c6a;--card:#16222a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,"Noto Sans KR",sans-serif;-webkit-user-select:none;user-select:none}
+header{display:flex;gap:8px;padding:10px 12px;align-items:center}
+header h1{font-size:18px;margin:0;flex:1}
+.modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:0 12px}
+button{font:inherit;color:var(--ink);background:var(--card);border:1px solid #2a3a44;border-radius:12px;min-height:48px;padding:8px}
+button.on{background:var(--ac);color:#062022;border-color:var(--ac);font-weight:700}
+#pad{margin:10px 12px;border-radius:20px;background:var(--card);text-align:center;padding:14px 8px 18px;touch-action:none}
+#big{font-size:min(30vw,150px);font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+#sub{color:var(--mut);min-height:1.5em}
+#flags{min-height:1.6em;font-weight:700}
+.w{color:var(--warn)}.b{color:var(--bad)}.ok{color:var(--ac)}
+#hint{font-size:15px;color:var(--mut);margin-top:6px}
+.row{display:flex;gap:6px;padding:0 12px;flex-wrap:wrap}
+.row>*{flex:1 1 30%}
+input,select{font:16px system-ui;width:100%;min-height:44px;border-radius:10px;border:1px solid #2a3a44;background:#0f1b20;color:var(--ink);padding:6px 8px}
+table{width:calc(100% - 24px);margin:10px 12px;border-collapse:collapse;font-size:15px}
+td,th{border-bottom:1px solid #24323a;padding:6px 4px;text-align:left}
+#start{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;justify-content:center;align-items:center;gap:14px;padding:24px;text-align:center;z-index:9}
+#start button{width:80%;font-size:20px;background:var(--ac);color:#062022;font-weight:800}
+small{color:var(--mut)}
+</style></head><body>
+<div id="start"><h2>폰 각도계</h2><p>폰의 <b>긴 모서리</b>를 팔·다리·몸통에 대고 잽니다.<br>화면은 옆(바깥)을 보게 세워 주세요.</p><button id="go">시작 (센서 켜기)</button><small id="err"></small></div>
+<header><h1>폰 각도계</h1><button id="lock" style="min-width:90px">화면 켜둠</button></header>
+<div class="modes">
+<button data-m="abs" class="on">한 번 대기<br><small>수직 기준</small></button>
+<button data-m="zero">0점 잡고<br><small>움직인 양</small></button>
+<button data-m="two">두 번 대기<br><small>두 부위 차이</small></button>
+</div>
+<div id="pad"><div id="big">--</div><div id="sub"></div><div id="flags"></div><div id="hint"></div></div>
+<div class="row">
+<input id="who" placeholder="대상 (예: A1 어르신)">
+<select id="mv">
+<option>어깨 굽힘</option><option>어깨 벌림</option><option>팔꿈치 굽힘</option><option>엉덩관절 굽힘</option><option>무릎 굽힘</option><option>무릎 폄</option><option>발목 등쪽굽힘</option><option>목 굽힘</option><option>목 폄</option><option>몸통 굽힘</option><option>등뼈 굽음(T1−T12)</option><option>허리 굽음(T12−S2)</option><option>기타</option>
+</select>
+<select id="side"><option>-</option><option>오른쪽</option><option>왼쪽</option></select>
+</div>
+<div class="row" style="margin-top:6px"><button id="save">이 값 저장</button><button id="hold">값 멈춤</button><button id="reset">다시</button></div>
+<table><thead><tr><th>시각</th><th>대상</th><th>동작</th><th>각도</th><th>표시</th></tr></thead><tbody id="log"></tbody></table>
+<div class="row" style="margin-bottom:24px"><button id="copy">기록 복사</button><button id="clear">기록 지우기</button></div>
+<script>
+{
+const $=id=>document.getElementById(id);
+let mode='abs',buf=[],cur=null,zero=null,first=null,held=null,wl=null,got=false;
+const KEY='gonioLog1';
+let log=[];try{log=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){}
+const now=()=>performance.now();
+function onMotion(e){const g=e.accelerationIncludingGravity;if(!g||g.x==null)return;got=true;
+ buf.push({t:now(),x:g.x,y:g.y,z:g.z});const lim=now()-1500;while(buf.length&&buf[0].t<lim)buf.shift();}
+// angle of phone long axis (y) from vertical, in screen plane
+function stats(t0,t1){const s=buf.filter(p=>p.t>=t0&&p.t<=t1);if(s.length<3)return null;
+ let x=0,y=0,z=0;s.forEach(p=>{x+=p.x;y+=p.y;z+=p.z});x/=s.length;y/=s.length;z/=s.length;
+ const ang=Math.atan2(x,y)*180/Math.PI;const n=Math.hypot(x,y,z)||1;
+ const a=s.map(p=>Math.atan2(p.x,p.y)*180/Math.PI);const m=a.reduce((q,v)=>q+v,0)/a.length;
+ const sd=Math.sqrt(a.reduce((q,v)=>q+(v-m)**2,0)/a.length);
+ return{ang,out:Math.abs(z)/n,sd}}
+const diff=(a,b)=>{let d=a-b;while(d>180)d-=360;while(d<-180)d+=360;return d};
+function flagsOf(s){const f=[];if(s.sd>1.5)f.push('<span class="b">흔들림</span>');else if(s.sd>0.7)f.push('<span class="w">약간 흔들림</span>');
+ if(s.out>0.42)f.push('<span class="b">면외(폰이 비스듬)</span>');else if(s.out>0.26)f.push('<span class="w">조금 비스듬</span>');
+ if(!f.length)f.push('<span class="ok">안정</span>');return f.join(' · ')}
+function value(s){if(!s)return null;
+ if(mode==='abs')return Math.abs(s.ang);
+ if(mode==='zero')return zero==null?null:Math.abs(diff(s.ang,zero));
+ if(mode==='two')return first==null?null:Math.abs(diff(s.ang,first));}
+function hint(){$('hint').textContent=mode==='abs'?'폰을 대고 화면을 톡 치면 그 순간 값을 멈춥니다.':
+ mode==='zero'?(zero==null?'① 시작 자세에서 화면을 톡 → 0°로 잡기':'② 끝까지 움직인 뒤 화면을 톡 → 값 멈춤'):
+ (first==null?'① 첫 부위(예: T1·허벅지)에 대고 톡':'② 둘째 부위(예: T12·종아리)에 대고 톡 → 차이');}
+function draw(){const t=now();const s=stats(t-300,t);cur=s;
+ if(held){$('big').textContent=held.v.toFixed(0)+'°';$('sub').textContent='멈춘 값 (톡하면 다시 측정)';$('flags').innerHTML=held.f;}
+ else if(s){const v=value(s);$('big').textContent=v==null?Math.abs(s.ang).toFixed(0)+'°':v.toFixed(0)+'°';
+  $('sub').textContent=v==null?'기울기 (기준 잡기 전)':(mode==='abs'?'수직선에서 기운 각도':mode==='zero'?'0점에서 움직인 각도':'두 부위 차이');
+  $('flags').innerHTML=flagsOf(s);}
+ requestAnimationFrame(draw);}
+// tap: use window ending 150ms before touch, to avoid tap shock
+$('pad').addEventListener('pointerdown',()=>{const t=now();const s=stats(t-650,t-150);if(!s)return;
+ if(held){held=null;hint();return}
+ if(mode==='zero'&&zero==null){zero=s.ang;navigator.vibrate&&navigator.vibrate(40);hint();return}
+ if(mode==='two'&&first==null){first=s.ang;navigator.vibrate&&navigator.vibrate(40);hint();return}
+ const v=value(s);if(v==null)return;held={v,f:flagsOf(s),raw:s};navigator.vibrate&&navigator.vibrate([30,40,30]);});
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;document.querySelectorAll('[data-m]').forEach(x=>x.classList.toggle('on',x===b));zero=first=held=null;hint();});
+$('reset').onclick=()=>{zero=first=held=null;hint()};
+$('hold').onclick=()=>{if(held){held=null;return}const s=cur;const v=value(s);if(v!=null)held={v,f:flagsOf(s)}};
+function render(){$('log').innerHTML=log.slice().reverse().map(r=>`<tr><td>${r.t}</td><td>${esc(r.who)}</td><td>${esc(r.mv)}${r.side!=='-'?' '+r.side:''}</td><td><b>${r.v}°</b></td><td>${r.f}</td></tr>`).join('')}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function store(){try{localStorage.setItem(KEY,JSON.stringify(log))}catch(e){}}
+$('save').onclick=()=>{let v=held?held.v:value(cur);if(v==null)return;const f=(held?held.f:flagsOf(cur)).replace(/<[^>]+>/g,'');
+ const d=new Date();log.push({t:d.toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}),d:d.toLocaleDateString('ko-KR'),who:$('who').value||'-',mv:$('mv').value,side:$('side').value,v:Math.round(v),f,mode});store();render();held=null;zero=first=null;hint();};
+$('copy').onclick=async()=>{const txt=['날짜\t시각\t대상\t동작\t쪽\t각도\t표시\t방법',...log.map(r=>[r.d,r.t,r.who,r.mv,r.side,r.v,r.f,r.mode].join('\t'))].join('\n');
+ try{await navigator.clipboard.writeText(txt);$('copy').textContent='복사됨 ✓'}catch(e){$('copy').textContent='복사 실패'}setTimeout(()=>$('copy').textContent='기록 복사',1500)};
+let armed=0;$('clear').onclick=()=>{if(Date.now()-armed<3000){log=[];store();render();$('clear').textContent='기록 지우기'}else{armed=Date.now();$('clear').textContent='한 번 더 누르면 삭제'}};
+async function wake(){try{wl=await navigator.wakeLock.request('screen');$('lock').classList.add('on')}catch(e){$('lock').classList.remove('on')}}
+$('lock').onclick=wake;document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&$('lock').classList.contains('on'))wake()});
+$('go').onclick=async()=>{try{if(typeof DeviceMotionEvent!=='undefined'&&DeviceMotionEvent.requestPermission){await DeviceMotionEvent.requestPermission()}}catch(e){}
+ window.addEventListener('devicemotion',onMotion);wake();
+ setTimeout(()=>{if(!got){$('err').textContent='센서 값이 안 들어옵니다. https 주소로 열었는지 확인하세요 (파일로 열면 막힐 수 있음).'}else $('start').remove()},800);};
+render();hint();draw();
+}
+</script></body></html>
